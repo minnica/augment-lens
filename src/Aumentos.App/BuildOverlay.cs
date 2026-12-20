@@ -12,7 +12,7 @@ internal sealed record PrismaticDisplay(ArenaPrismaticTop Top, Calibration Layou
 internal sealed record BuildDisplay(Int32Rect Bounds, nint Target, string? Champion, Mode Mode, OpGgBuildView? Source,
     Int32Rect? Shop = null, MayhemBuildPlan? Plan = null, PrismaticDisplay? Prismatics = null,
     string? ClientPatch = null, bool ArenaRivalsDetected = false, EnemyDamageMix? EnemyDamage = null,
-    bool HideStartingItems = false, EnemyDamageMix? LobbyDamage = null);
+    bool HideStartingItems = false, EnemyDamageMix? LobbyDamage = null, RiftBuildAdvice? Rift = null);
 
 internal sealed class BuildVisibility
 {
@@ -443,7 +443,7 @@ internal sealed class BuildOverlay : Window
             displayed.Source != view.Source || displayed.Plan != view.Plan || displayed.Prismatics != view.Prismatics ||
             displayed.ClientPatch != view.ClientPatch || displayed.ArenaRivalsDetected != view.ArenaRivalsDetected ||
             displayed.EnemyDamage != view.EnemyDamage || displayed.LobbyDamage != view.LobbyDamage ||
-            displayed.HideStartingItems != view.HideStartingItems ||
+            displayed.HideStartingItems != view.HideStartingItems || displayed.Rift != view.Rift ||
             panel.Compact != (layoutWidth < BuildPanel.CompactWidth))
         {
             panel.Render(view, layoutWidth);

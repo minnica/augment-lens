@@ -81,9 +81,13 @@ internal sealed class BuildPanel : Border
         }
 
         var build = view.Source?.Data;
+        if (view.Rift?.Matchup is { } matchup)
+            AddLine(matchup, 13, Accent, bold: true);
+        else if (view.Rift?.Position is { } position)
+            AddLine(RiftPositions.Label(position), 13, Muted);
         AddShopRecommendations(view, view.ClientPatch ?? build?.ClientPatch ?? "");
 
-        if (view.Plan is not null || view.EnemyDamage is not null || build is { Groups.Length: > 0 })
+        if (view.Plan is not null || view.Rift?.Plan is not null || view.EnemyDamage is not null || build is { Groups.Length: > 0 })
             AddEnemyDamage(view);
         if (view.Mode == Mode.Arena)
             AddLobbyDamage(view.LobbyDamage);
@@ -92,11 +96,13 @@ internal sealed class BuildPanel : Border
     private void AddShopRecommendations(BuildDisplay view, string patch)
     {
         var build = view.Source?.Data;
-        var steps = view.Plan?.Steps ?? [];
+        bool rift = view.Mode == Mode.Grieta;
+        var plan = view.Rift?.Plan ?? view.Plan;
+        var steps = plan?.Steps ?? [];
         var owned = steps.Where(step => step.Owned).ToArray();
-        if (owned.Length >= 6)
+        if (rift ? view.Rift?.IsComplete == true : owned.Length >= 6)
         {
-            if (view.Plan?.Swap is { } swap)
+            if (plan?.Swap is { } swap)
             {
                 AddSwap(swap, patch);
             }
@@ -105,34 +111,39 @@ internal sealed class BuildPanel : Border
             return;
         }
 
-        if (view.Plan?.IsLocalRoute == true)
+        if (plan?.IsLocalRoute == true)
             AddLine("Ruta local · Según tu partida", 12, Accent, bold: true);
 
         var pending = steps.Where(step => !step.Owned).ToArray();
         var core = Choices(OpGgBuildSection.Core);
         var alternatives = core.Select(choice => choice.FirstOrDefault(item => !Owned(item) && !OpGgBuildPage.IsBoot(item.Id)))
             .OfType<OpGgBuildItem>().Select(item => new BuildStep(item));
-        var purchases = pending.Length > 0 ? pending.Where(step => !OpGgBuildPage.IsBoot(step.Item.Id))
+        var purchases = rift || pending.Length > 0 ? pending.Where(step => !OpGgBuildPage.IsBoot(step.Item.Id))
             : alternatives.Concat(core.SelectMany(choice => choice).Select(item => new BuildStep(item)));
         var next = purchases.Where(step => !Owned(step.Item) && !OpGgBuildPage.IsBoot(step.Item.Id))
             .DistinctBy(step => ItemFamily(step.Item.Id)).Take(3).ToArray();
         var boots = owned.Any(step => OpGgBuildPage.IsBoot(step.Item.Id)) ? [] :
             pending.Where(step => OpGgBuildPage.IsBoot(step.Item.Id))
-                .Concat(Choices(OpGgBuildSection.Boots).SelectMany(choice => choice).Select(item => new BuildStep(item)))
+                .Concat(rift ? [] : Choices(OpGgBuildSection.Boots).SelectMany(choice => choice).Select(item => new BuildStep(item)))
                 .DistinctBy(step => ItemFamily(step.Item.Id)).Take(2).ToArray();
-        var starters = view.HideStartingItems ? [] : Choices(OpGgBuildSection.Start).FirstOrDefault() ?? [];
+        var starters = rift ? view.Rift?.Starters ?? [] :
+            view.HideStartingItems ? [] : Choices(OpGgBuildSection.Start).FirstOrDefault() ?? [];
         var prismatics = Choices(OpGgBuildSection.Prismatic).SelectMany(choice => choice)
             .Where(item => !Owned(item)).DistinctBy(item => item.Id).Take(2).ToArray();
 
         if (starters.Length > 0)
             AddSection("Objetos iniciales", starters.Select(item => new BuildStep(item)));
+        if (view.Rift?.Immediate is { } protectivePurchase)
+            AddSection("Compra defensiva", [protectivePurchase]);
         if (next.Length > 0)
-            AddSection(PurchaseStage(owned.Count(step => !OpGgBuildPage.IsBoot(step.Item.Id))), next, highlight: true);
+            AddSection(PurchaseStage(owned.Count(step => !OpGgBuildPage.IsBoot(step.Item.Id) &&
+                (!rift || !RiftItems.IsSupportItem(step.Item.Id)))), next, highlight: true);
         if (boots.Length > 0)
             AddSection("Botas", boots, highlight: next.Length == 0);
         if (prismatics.Length > 0)
             AddSection("Objetos prismáticos", prismatics.Select(item => new BuildStep(item)));
-        if (next.Length == 0 && boots.Length == 0 && starters.Length == 0 && prismatics.Length == 0)
+        if (next.Length == 0 && boots.Length == 0 && starters.Length == 0 && prismatics.Length == 0 &&
+            view.Rift?.Immediate is null)
         {
             var status = build is null ? view.Source?.Status ?? "No hay una build disponible."
                 : "OP.GG no tiene recomendaciones de objetos disponibles.";
@@ -411,6 +422,7 @@ internal sealed class BuildPanel : Border
         OpGgBuildSection.Boots => "Botas",
         OpGgBuildSection.Core => "Build principal",
         OpGgBuildSection.Prismatic => "Objetos prismáticos",
+        OpGgBuildSection.Late => "Opciones para completar",
         _ => "Objetos"
     };
 

@@ -7,7 +7,11 @@ using System.Text.Json;
 namespace Aumentos;
 
 internal sealed record BuildStep(OpGgBuildItem Item, string? Detail = null, bool Owned = false);
-internal sealed record MayhemBuildPlan(BuildStep[] Steps, BuildSwap? Swap = null, bool IsLocalRoute = false);
+internal readonly record struct MayhemPurchase(int ItemId, int StartingGold);
+internal sealed record MayhemBuildPlan(BuildStep[] Steps, BuildSwap? Swap = null, bool IsLocalRoute = false)
+{
+    internal int? NextPurchaseId => Steps.FirstOrDefault(step => !step.Owned && !OpGgBuildPage.IsBoot(step.Item.Id))?.Item.Id;
+}
 
 internal sealed record MayhemItem(string Name, bool Finished, bool Available, bool Boots, bool OnHit, bool Sustain,
     int Armor, int MagicResist, int Health, int AttackDamage, int AbilityPower, decimal Crit, decimal AttackSpeed);
@@ -40,6 +44,7 @@ internal sealed class MayhemBuilds
     private const Style Attackers = Style.Crit | Style.OnHit;
     private const Style Physical = Style.Fighter | Style.Lethality | Attackers;
     internal const string PublishedCore = "Núcleo de OP.GG";
+    private const string InProgress = "En construcción";
     private const int LeadingRivalPriority = int.MaxValue;
     private const double MinimumMagicDamageGain = 0.15;
     private const double VoidStaffResistanceMultiplier = 0.60;
@@ -97,23 +102,25 @@ internal sealed class MayhemBuilds
     private readonly Ratings ratings;
     private readonly Dictionary<string, Champion> champions;
     private readonly Dictionary<int, MayhemItem> items;
+    private readonly ShopItemCatalog shopItems;
 
-    internal MayhemBuilds(Ratings ratings, Dictionary<int, MayhemItem> items)
+    internal MayhemBuilds(Ratings ratings, Dictionary<int, MayhemItem> items, ShopItemCatalog shopItems)
     {
         this.ratings = ratings;
         champions = ratings.Catalog.Champions.ToDictionary(champion => champion.Key, StringComparer.OrdinalIgnoreCase);
         this.items = items;
+        this.shopItems = shopItems;
     }
 
     internal static bool IsDiver(Champion champion) => champion.Roles[0] == "Assassin" || Divers.Contains(champion.Key);
 
-    internal EnemyDamageMix? EstimateEnemyDamage(MayhemMatch? match, ShopItemCatalog? shopItems = null) => match is null ? null :
+    internal EnemyDamageMix? EstimateEnemyDamage(MayhemMatch? match) => match is null ? null :
         EnemyDamageMix.Estimate(match.Opponents.Where(opponent => champions.ContainsKey(opponent.Champion)).Select(opponent =>
         {
             var equipped = EquippedItems(opponent).Where(item => item.Finished && !item.Boots).ToArray();
             return EnemyDamageMix.Shares(ratings, champions[opponent.Champion],
                 equipped.Count(item => item.AttackDamage > 0 || item.Crit > 0), equipped.Count(item => item.AbilityPower > 0),
-                opponent.Items.Distinct().Count(id => shopItems?.Find(id, Mode.Caos)?.HasTrueDamage == true));
+                opponent.Items.Distinct().Count(id => shopItems.Find(id, Mode.Caos)?.HasTrueDamage == true));
         }));
 
     internal bool HasStartingPurchase(MayhemMatch? match, OpGgBuildSnapshot? build)
@@ -128,7 +135,20 @@ internal sealed class MayhemBuilds
             .Any(item => items.ContainsKey(item.Id) && match.Items.Contains(item.Id)) == true;
     }
 
-    internal MayhemBuildPlan? Recommend(GameContext game, MayhemMatch? match, OpGgBuildSnapshot? build)
+    internal MayhemPurchase? TrackPurchase(MayhemBuildPlan? shown, MayhemMatch match, MayhemPurchase? previous)
+    {
+        if (shown?.NextPurchaseId is not int id)
+            return null;
+        int gold = shopItems.ComponentGold(id, Components(match));
+        return new(id, previous is { } last && last.ItemId == id ? Math.Min(last.StartingGold, gold) : gold);
+    }
+
+    private int[] Components(MayhemMatch match) => match.Items.Where(id => !IsFinished(id)).ToArray();
+
+    private bool SubstantialProgress(int id, int gold) =>
+        gold > 0 && shopItems.Find(id, Mode.Caos)?.Cost is int cost && cost > 0 && gold * 3 >= cost;
+
+    internal MayhemBuildPlan? Recommend(GameContext game, MayhemMatch? match, OpGgBuildSnapshot? build, MayhemPurchase? previousPurchase = null)
     {
         if (game.Mode != Mode.Caos || match is null ||
             !champions.TryGetValue(game.Champion, out var champion) || items.Count == 0)
@@ -152,9 +172,21 @@ internal sealed class MayhemBuilds
             var equipped = steps.ToArray();
             return new(equipped, RecommendSwap(equipped, core, style, match, worthMagicPenetration), localRoute);
         }
+        var components = Components(match);
+        bool continuing = false;
+        if (previousPurchase is { ItemId: var target } previous &&
+            items.GetValueOrDefault(target) is { Available: true, Boots: false } && CanAdd(target, steps, worthMagicPenetration: true))
+        {
+            int gold = shopItems.ComponentGold(target, components);
+            if (gold > previous.StartingGold || SubstantialProgress(target, gold))
+            {
+                steps.Add(Step(target, InProgress));
+                continuing = true;
+            }
+        }
         var purchaseThreats = AssessThreats(match.Opponents, purchasesOnly: true, prioritizeCarry: owned.Length == 5).ToArray();
         int coreLimit = 4;
-        if (owned.Length >= 2)
+        if (owned.Length >= 2 && steps.Count < 6)
         {
             foreach (var threat in purchaseThreats)
             {
@@ -212,6 +244,19 @@ internal sealed class MayhemBuilds
                 break;
             if (CanAdd(id, steps, worthMagicPenetration) && !items[id].Boots)
                 steps.Add(Step(id, alternatives.Contains(id) ? PublishedCore : null));
+        }
+        if (!continuing && components.Length > 0)
+        {
+            // Mid-purchase with no matching previous suggestion: only infer a target from a substantial investment.
+            var started = steps.Skip(owned.Length).Where(step => !items[step.Item.Id].Boots)
+                .Select(step => (Step: step, Gold: shopItems.ComponentGold(step.Item.Id, components)))
+                .Where(pick => SubstantialProgress(pick.Step.Item.Id, pick.Gold))
+                .OrderByDescending(pick => pick.Gold).Select(pick => pick.Step).FirstOrDefault();
+            if (started is not null)
+            {
+                steps.Remove(started);
+                steps.Insert(owned.Length, started with { Detail = InProgress });
+            }
         }
         return steps.Count == 6 || (localRoute && steps.Count > 0) ? new(steps.ToArray(), IsLocalRoute: localRoute) : null;
 

@@ -204,7 +204,7 @@ internal sealed class Diagnostics : Window
                 throw new InvalidOperationException("No se recibió una imagen de la ventana del juego.");
             });
             busy = false;
-            if (game is not null)
+            if (game is { Mode: Mode.Caos or Mode.Arena })
                 modes.SelectedIndex = game.Mode == Mode.Arena ? 1 : 0;
             LoadFrame(image);
             if (regions.Count == Count + 1)

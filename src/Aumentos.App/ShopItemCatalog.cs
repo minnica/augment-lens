@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 
 namespace Aumentos;
 
-internal sealed record ShopItemDetails(int? Cost, string? Category, string? Stats, string? Effect, bool HasTrueDamage);
+internal sealed record ShopItemDetails(int? Cost, string? Category, string? Stats, string? Effect, bool HasTrueDamage,
+    int[]? Components = null);
 
 internal sealed record ShopItemCatalog(string Patch, Dictionary<int, ShopItemDetails> Items)
 {
@@ -26,5 +28,28 @@ internal sealed record ShopItemCatalog(string Patch, Dictionary<int, ShopItemDet
         if (Items.TryGetValue(id, out var exact))
             return exact;
         return mode == Mode.Caos ? Items.GetValueOrDefault(MayhemBuilds.BaseId(id)) : null;
+    }
+
+    internal int ComponentGold(int itemId, int[] inventory)
+    {
+        if (inventory.Length == 0 || Items.GetValueOrDefault(itemId)?.Components is not { Length: > 0 } recipe)
+            return 0;
+
+        var unused = new List<int>(inventory);
+        var parents = new HashSet<int> { itemId };
+        return recipe.Sum(Consume);
+
+        int Consume(int id)
+        {
+            if (unused.Count == 0 || !Items.TryGetValue(id, out var part))
+                return 0;
+            if (unused.Remove(id))
+                return part.Cost ?? 0;
+            if (part.Components is null || !parents.Add(id))
+                return 0;
+            int gold = part.Components.Sum(Consume);
+            parents.Remove(id);
+            return gold;
+        }
     }
 }

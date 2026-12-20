@@ -85,7 +85,40 @@ internal static class BuildTests
         Check(failed.Data is null && failed.Status.Contains("(500)") &&
             await failedBuilds.ForCaptureAsync(amumu, default) == failed && unavailable.Requests == 1,
             "el error 500 sin caché deja el diagnóstico disponible y espera antes de reintentar");
-        Console.WriteLine("Builds de OP.GG verificadas para ARAM Caos y Arena.");
+
+        var top = new GameContext(Mode.Grieta, "Vladimir", RiftPosition.Top);
+        var mid = top with { Position = RiftPosition.Mid };
+        var topPage = Page(top, patch, Table("Builds Table", [Item(4646, "Descarga Tormentosa"), Item(3089, "Sombrero Mortífero de Rabadon")]),
+            Table("Depth <!-- -->4<!-- --> Items Table", [Item(3157, "Reloj de Arena de Zhonya")]),
+            Table("Depth <!-- -->5<!-- --> Items Table", [Item(3135, "Báculo del Vacío")]));
+        var midPage = Page(mid, patch, Table("Builds Table", [Item(4629, "Impulso Cósmico")]));
+        var riftServer = new Handler((request, _) =>
+            Task.FromResult(Ok(request.RequestUri == OpGgBuildPage.Address(top) ? topPage : midPage)));
+        using var riftHttp = new HttpClient(riftServer);
+        var riftProvider = new OpGgBuilds(catalog, directory.Path, riftHttp);
+        var topBuild = await riftProvider.ForCaptureAsync(top, default);
+        var midBuild = await riftProvider.ForCaptureAsync(mid, default);
+        Check(topBuild.Data is { Position: RiftPosition.Top } topRoute &&
+            topRoute.Groups.Single(group => group.Section == OpGgBuildSection.Core).Choices[0].Select(item => item.Id)
+                .SequenceEqual([4646, 3089]) &&
+            topRoute.Groups.Single(group => group.Section == OpGgBuildSection.Late).Choices[0].Select(item => item.Id)
+                .SequenceEqual([3157, 3135]) &&
+            midBuild.Data is { Position: RiftPosition.Mid } midRoute &&
+            midRoute.Groups.Single().Choices[0][0].Id == 4629 && riftServer.Requests == 2,
+            "la Grieta conserva el orden de compra y separa los datos por posición");
+        Reject(topPage, mid, "la página de otra posición se rechaza, incluso con el mismo campeón");
+        var riftRestarted = new OpGgBuilds(catalog, directory.Path, riftHttp);
+        Check((await riftRestarted.ForCaptureAsync(top, default)).Data?.Position == RiftPosition.Top &&
+            (await riftRestarted.ForCaptureAsync(mid, default)).Data?.Position == RiftPosition.Mid &&
+            riftServer.Requests == 2, "la caché de una posición no sustituye la de otra");
+        var nextCatalog = catalog with { Patch = "16.24" };
+        var riftOffline = new OpGgBuilds(nextCatalog, directory.Path, offlineHttp);
+        var priorTop = await riftOffline.ForCaptureAsync(top, default);
+        Check(priorTop.Data is { Position: RiftPosition.Top, IsPrevious: true, SourcePatch: patch } &&
+            priorTop.Status.Contains("Parche anterior 26.23") &&
+            priorTop.Data.Groups.First().Choices[0][0].Id == 4646,
+            "la Grieta recupera únicamente la copia de la misma posición del parche anterior");
+        Console.WriteLine("Builds de OP.GG verificadas para ARAM Caos, Arena y la Grieta por posición.");
 
         static void Reject(string html, GameContext game, string message)
         {

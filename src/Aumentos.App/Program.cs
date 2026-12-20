@@ -29,11 +29,11 @@ internal static class Program
                 if (args is ["--quitar-conjuntos"])
                 {
                     if (LeaguePatch.InstallDirectory() is { } install)
-                        foreach (var gameMode in Enum.GetValues<Mode>()) NativeItemSets.RemoveObsolete(install, gameMode);
+                        foreach (var gameMode in new[] { Mode.Caos, Mode.Arena }) NativeItemSets.RemoveObsolete(install, gameMode);
                     return 0;
                 }
                 if (args is not ["--generar-conjuntos", var selectedMode, var destination] ||
-                    !Enum.TryParse<Mode>(selectedMode, true, out var setMode) || !Enum.IsDefined(setMode))
+                    !Enum.TryParse<Mode>(selectedMode, true, out var setMode) || setMode is not (Mode.Caos or Mode.Arena))
                     throw new ArgumentException("Uso: --generar-conjuntos Caos|Arena archivo.json");
                 var catalog = Ratings.Read<Catalog>(Path.Combine(assets, "catalog.json"));
                 var data = ShopItemSetCatalog.Download(setMode, catalog, http, CancellationToken.None).GetAwaiter().GetResult();
@@ -59,7 +59,7 @@ internal static class Program
                 var ratings = LoadRatings(assets);
                 using var detection = new Detection(ratings, Path.Combine(assets, "tessdata"));
                 using var live = new LiveGame(Path.Combine(assets, "riotgames.pem"));
-                if (args.Length is 3 or 4 && Enum.TryParse<Mode>(args[1], true, out var mode))
+                if (args.Length is 3 or 4 && Enum.TryParse<Mode>(args[1], true, out var mode) && mode is Mode.Caos or Mode.Arena)
                 {
                     var image = Diagnostics.OpenBitmap(args[2]);
                     var layouts = new LayoutStore(Path.Combine(assets, "layouts.json"), "");
@@ -333,7 +333,7 @@ internal static class Program
                         Close();
                     }), stop.Token));
                 RunMaintenance(() => patchStatistics.Watch(PostStatus, stop.Token));
-                foreach (var mode in Enum.GetValues<Mode>())
+                foreach (var mode in new[] { Mode.Caos, Mode.Arena })
                     RunMaintenance(() => NativeItemSets.Watch(mode, ratings.Catalog, assets, settings, http, PostStatus, stop.Token));
                 _ = Task.Run(async () =>
                 {
@@ -542,14 +542,16 @@ internal static class Program
     {
         try
         {
-            if (args.Length != 3 || !Enum.TryParse<Mode>(args[1], true, out var mode) || !Enum.IsDefined(mode))
-                throw new ArgumentException("Uso: --verificar-build Caos|Arena Campeón");
+            if (args.Length is < 3 or > 4 || !Enum.TryParse<Mode>(args[1], true, out var mode) || !Enum.IsDefined(mode) ||
+                (args.Length == 4 && (mode != Mode.Grieta || !RiftPositions.Read(args[3]).HasValue)))
+                throw new ArgumentException("Uso: --verificar-build Caos|Arena|Grieta Campeón [top|jungle|mid|adc|support]");
+            var position = args.Length == 4 ? RiftPositions.Read(args[3]) : null;
             var ratings = LoadRatings(assets);
             var champion = ratings.Catalog.Champions.FirstOrDefault(item =>
                 string.Equals(item.Key, args[2], StringComparison.OrdinalIgnoreCase)) ??
                 throw new ArgumentException($"Campeón desconocido: {args[2]}.");
             var builds = new OpGgBuilds(ratings.Catalog, settings, http);
-            var view = builds.ForCaptureAsync(new GameContext(mode, champion.Key), CancellationToken.None).GetAwaiter().GetResult();
+            var view = builds.ForCaptureAsync(new GameContext(mode, champion.Key, position), CancellationToken.None).GetAwaiter().GetResult();
             Console.WriteLine($"{champion.Name} · {view.Status}");
             if (view.Data is not { } data)
                 return 4;
@@ -588,7 +590,7 @@ internal static class Program
     {
         try
         {
-            if (args.Length != 3 || !Enum.TryParse<Mode>(args[1], true, out var mode) || !Enum.IsDefined(mode))
+            if (args.Length != 3 || !Enum.TryParse<Mode>(args[1], true, out var mode) || mode is not (Mode.Caos or Mode.Arena))
                 throw new ArgumentException("Usa --verificar-tiers Arena|Caos ClaveDelCampeón.");
 
             var ratings = LoadRatings(assets);

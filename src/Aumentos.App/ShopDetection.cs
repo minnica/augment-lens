@@ -86,6 +86,7 @@ internal sealed class ShopDetection
     private IEnumerable<Int32Rect> Borders(int width, int rows, int step, int below, int minWidth, int maxWidth)
     {
         int stride = width * 4;
+        int maxGap = Math.Max(5 * step, width / 100);
         for (int y = 0; y < rows - below; y++)
         {
             int start = -1, end = -1;
@@ -98,7 +99,7 @@ internal sealed class ShopDetection
                     end = x;
                     continue;
                 }
-                if (start < 0 || x - end <= 5 * step)
+                if (start < 0 || x - end <= maxGap)
                     continue;
                 if (end - start >= minWidth && end - start <= maxWidth)
                     yield return new Int32Rect(start, y, end - start, 1);

@@ -3,7 +3,8 @@
     [string]$ChampionVersion = "$Patch.1",
     [string]$Assets = (Join-Path $PSScriptRoot '../src/Aumentos.App/Assets'),
     [switch]$SkipCatalog,
-    [switch]$OnlyMayhemItems
+    [switch]$OnlyMayhemItems,
+    [switch]$OnlyItems
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -64,6 +65,36 @@ $itemCatalog = "{`n  `"patch`": `"$Patch`",`n  `"source`": `"$itemSource`",`n  `
 [System.IO.File]::WriteAllText((Join-Path (Resolve-Path $assets) 'mayhem-items.json'), $itemCatalog)
 if ($OnlyMayhemItems) { return }
 
+$riftRows = foreach ($entry in $itemData.PSObject.Properties) {
+    $item = $entry.Value
+    if (!$item.maps.'11' -or !$item.name -or $item.gold.total -le 0) { continue }
+    $id = [int]$entry.Name
+    $bootUpgrade = $id -eq 3168 -or $id -in (3170..3175)
+    $supportUpgrade = $id -in @(3869,3870,3871,3876,3877)
+    $boots = $item.tags -contains 'Boots' -or $bootUpgrade
+    $row = [ordered]@{ name = $item.name.Trim() }
+    if (!$bootUpgrade -and !$supportUpgrade -and $item.gold.purchasable -and !$item.hideFromAll -and $item.inStore -ne $false) {
+        $row['available'] = $true
+    }
+    if ($boots) { $row['boots'] = $true }
+    if (($boots -and $item.gold.total -ge 900) -or $item.gold.total -ge 1800 -or $id -eq 3041 -or $supportUpgrade) {
+        $row['finished'] = $true
+    }
+    foreach ($stat in $itemStats.GetEnumerator()) {
+        $value = $item.stats.($stat.Value)
+        if ($value -gt 0) { $row[$stat.Key] = $value }
+    }
+    if ($item.tags -contains 'Mana') { $row['mana'] = $true }
+    if ($item.tags -contains 'LifeSteal' -or $item.tags -contains 'SpellVamp' -or $item.stats.PercentLifeStealMod -gt 0) {
+        $row['sustain'] = $true
+    }
+    '    "' + $entry.Name + '": ' + ($row | ConvertTo-Json -Compress)
+}
+if (@($riftRows).Count -lt 100) { throw 'Faltan datos de objetos de la Grieta.' }
+$riftCatalog = "{`n  `"patch`": `"$Patch`",`n  `"source`": `"$itemSource`",`n  `"items`": {`n" +
+    ($riftRows -join ",`n") + "`n  }`n}`n"
+[IO.File]::WriteAllText((Join-Path (Resolve-Path $assets) 'rift-items.json'), $riftCatalog)
+
 $newline = [string][char]10
 function Convert-ItemText([string]$value) {
     $value = $value -replace '<br\s*/?>', $newline
@@ -77,7 +108,7 @@ $categoryLabels = [ordered]@{
 }
 $shopRows = foreach ($entry in $itemData.PSObject.Properties) {
     $item = $entry.Value
-    if ((!$item.maps.'453' -and !$item.maps.'12' -and !$item.maps.'30') -or !$item.name) { continue }
+    if ((!$item.maps.'453' -and !$item.maps.'12' -and !$item.maps.'30' -and !$item.maps.'11') -or !$item.name) { continue }
     $description = $item.description -replace '(?is)<(rules|flavorText)>.*?</\1>', ''
     $stats = [regex]::Match($description, '(?is)<stats>(.*?)</stats>').Groups[1].Value
     $effect = Convert-ItemText ($description -replace '(?is)<stats>.*?</stats>', '')
@@ -85,6 +116,7 @@ $shopRows = foreach ($entry in $itemData.PSObject.Properties) {
         else { $categoryLabels.Keys | Where-Object { $_ -in $item.tags } | Select-Object -First 1 | ForEach-Object { $categoryLabels[$_] } }
     $row = [ordered]@{}
     if ($item.gold.purchasable -and $item.gold.total -gt 0) { $row['cost'] = [int]$item.gold.total }
+    if ($item.from) { $row['components'] = [int[]]$item.from }
     if ($category) { $row['category'] = $category }
     if ($stats) { $row['stats'] = Convert-ItemText $stats }
     if ($effect) { $row['effect'] = $effect }
@@ -97,6 +129,7 @@ $shopRows = foreach ($entry in $itemData.PSObject.Properties) {
 $shopCatalog = ('{', ('  "patch": "' + $Patch + '",'), ('  "source": "' + $itemSource + '",'), '  "items": {') -join $newline
 $shopCatalog += $newline + ($shopRows -join (',' + $newline)) + $newline + '  }' + $newline + '}' + $newline
 [IO.File]::WriteAllText((Join-Path (Resolve-Path $assets) 'shop-items.json'), $shopCatalog)
+if ($OnlyItems) { return }
 
 $arena = (Get-Json "$cdn/cdragon/arena/es_mx.json").augments
 $arenaModeSource = "$cdn/game/maps/modespecificdata/cherry.bin.json"

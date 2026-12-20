@@ -52,6 +52,7 @@ internal static class Program
         StatShardTests.Run(ratings, assets, Option("--arena-shard-shot"));
         ArenaLegendaryTests.Run(ratings, assets, Option("--arena-legendary-shot"), Option("--arena-legendary-zyra-shot"));
         BuildTests.Run(ratings).GetAwaiter().GetResult();
+        RiftBuildTests.Run(ratings, assets, args.Contains("--capture-smoke") || args.Contains("--rift-build-overlay-smoke"));
         NativeItemSetTests.Run(ratings.Catalog, assets);
         MayhemBuildTests.Run(ratings, assets);
         ShopItemStatsTests.Run(ratings.Catalog);
@@ -150,10 +151,19 @@ internal static class Program
         if (args.Contains("--live"))
         {
             using var game = new LiveGame(Path.Combine(assets, "riotgames.pem"));
-            var data = game.Read(CancellationToken.None).GetAwaiter().GetResult();
-            Check(data is not null, "conexión TLS a la API de partida");
-            Console.WriteLine($"API en partida: {data!.Mode} · {data.Champion}");
+            var state = game.ReadMatch(CancellationToken.None).GetAwaiter().GetResult();
+            var live = state?.Match ?? throw new InvalidOperationException("La API local no identificó la partida y el campeón.");
+            Console.WriteLine($"API en partida: {live.Game.Mode} · {live.Game.Champion}");
             Console.WriteLine($"Parche del ejecutable instalado: {LeaguePatch.Installed()}");
+            if (live.Rift is { } rift)
+            {
+                var position = live.Game.Position is { } role ? RiftPositions.Label(role) : "sin confirmar";
+                var enemies = string.Join(", ", rift.Opponents.Select(rival => $"{rival.Champion}" +
+                    (rival.Position is { } opposingRole ? $" ({RiftPositions.Label(opposingRole)})" : "")));
+                Console.WriteLine($"Posición: {position}. Objetos propios: {rift.Items.Length}. Rivales: {enemies}.");
+            }
+            bool expectRiftShop = args.Contains("--rift-shop-open");
+            bool riftShopSeen = false;
             foreach (var process in Process.GetProcessesByName("League of Legends"))
             {
                 using (process)
@@ -162,9 +172,11 @@ internal static class Program
                     var frame = Native.Bounds(process.MainWindowHandle);
                     var client = Native.ClientBounds(process.MainWindowHandle, frame);
                     Console.WriteLine($"Tamaño de captura: {frame.Width} × {frame.Height}. Área del juego: {client.Width} × {client.Height}.");
-                    CheckGameFrame(process.MainWindowHandle, frame, client, data.Mode, assets, ratings);
+                    riftShopSeen |= CheckGameFrame(process.MainWindowHandle, frame, client, live.Game.Mode, assets, ratings);
                 }
             }
+            if (expectRiftShop)
+                Check(riftShopSeen, "tienda de la Grieta visible y reconocida");
         }
         if (args.Contains("--capture-smoke"))
             CaptureSmoke();
@@ -514,15 +526,23 @@ internal static class Program
         Console.WriteLine("Calibración de Arena verificada a 2560 × 1440 con la captura de referencia adaptada.");
     }
 
-    private static void CheckGameFrame(nint window, Int32Rect frame, Int32Rect client, Mode mode, string assets, Ratings ratings)
+    private static bool CheckGameFrame(nint window, Int32Rect frame, Int32Rect client, Mode mode, string assets, Ratings ratings)
     {
         var candidates = new LayoutStore(Path.Combine(assets, "layouts.json"), "").Find(mode, client.Width, client.Height);
-        if (candidates.Length == 0)
-            return;
+        if (candidates.Length == 0 && mode != Mode.Grieta)
+            return false;
         using var source = new WindowCapture(window);
         using var detector = new Detection(ratings, Path.Combine(assets, "tessdata"));
         var timer = Stopwatch.StartNew();
         var all = Read(new Int32Rect(client.X - frame.X, client.Y - frame.Y, client.Width, client.Height));
+        if (mode == Mode.Grieta)
+        {
+            var shop = new ShopDetection().Read(all, detector, previous: null);
+            Console.WriteLine(shop is { } bounds
+                ? $"Tienda de la Grieta reconocida en {bounds.Width} × {bounds.Height}."
+                : "No se detectó la tienda de la Grieta en el fotograma.");
+            return shop.HasValue;
+        }
         foreach (var layout in candidates)
         {
             detector.Clear();
@@ -535,7 +555,7 @@ internal static class Program
             var cropped = detector.Scan(patch, scan, layout, mode);
             Console.WriteLine($"Recorte directo · {layout.Titles.Length} huecos · panel: {cropped.PanelVisible} · {string.Join(" / ", cropped.Texts)}");
         }
-        return;
+        return false;
 
         BitmapSource Read(Int32Rect rectangle)
         {

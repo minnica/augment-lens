@@ -2,14 +2,14 @@
 
 Aumentos LoL muestra recomendaciones de **aumentos**, **objetos**, **campeones** y **hechizos de invocador** en League of Legends. Detecta tu campeón a través del cliente local y reconoce los títulos de los aumentos en español. El catálogo incluido corresponde al parche **26.23** (`16.23` en el cliente y en OP.GG).
 
-| Función | ARAM Caos | Arena |
-| --- | --- | --- |
-| Comparación de aumentos en partida | OP.GG, estimación local, respaldo de AramHex y popularidad de ARAMMayhem.com | Posiciones observadas de GGEZ.GG y afinidad local por campeón, objetos y nivel con mecánicas de LoL Wiki |
-| Builds de OP.GG | Al abrir la tienda con **P** | Al abrir la tienda con **P** |
-| Variantes en **Conjuntos de objetos** | Rutas de compra de ARAMKit | Builds por estilo de LoLArena |
-| Hechizos de OP.GG | En la selección de campeón | — |
-| Tiers de campeones | OP.GG en la selección de campeón | GGEZ.GG en la selección de campeón |
-| Invitados de Honor | — | Tier local junto a las opciones de votación |
+| Función | ARAM Caos | Arena | Grieta del Invocador |
+| --- | --- | --- | --- |
+| Comparación de aumentos en partida | OP.GG, estimación local, respaldo de AramHex y popularidad de ARAMMayhem.com | Posiciones observadas de GGEZ.GG y afinidad local por campeón, objetos y nivel con mecánicas de LoL Wiki | — |
+| Builds en la tienda (**P**) | OP.GG y adaptación en partida | OP.GG y adaptación en partida | OP.GG por posición y ajustes según el rival de línea y la partida |
+| Variantes en **Conjuntos de objetos** | Rutas de compra de ARAMKit | Builds por estilo de LoLArena | — |
+| Hechizos de OP.GG | En la selección de campeón | — | — |
+| Tiers de campeones | OP.GG en la selección de campeón | GGEZ.GG en la selección de campeón | — |
+| Invitados de Honor | — | Tier local junto a las opciones de votación | — |
 
 [Ver las capturas actuales de los overlays de ARAM Caos y Arena](evidencias/overlays/README.md)
 
@@ -97,13 +97,17 @@ Para verificarlo, busca **Conjuntos de objetos** en `%LOCALAPPDATA%\AumentosLoL\
 
 ## Builds de OP.GG en partida
 
-Pulsa **P**, la tecla predeterminada de la tienda, en **ARAM Caos** o **Arena**. La build aparece automáticamente a un lado de la tienda y se oculta al cerrarla. El panel también se aparta durante la elección de aumentos. Si se detecta el modo pero falta el campeón, aparece **No se reconoció tu campeón**.
+Pulsa **P**, la tecla predeterminada de la tienda, en **ARAM Caos**, **Arena** o **Grieta del Invocador**. La build aparece automáticamente a un lado de la tienda y se oculta al cerrarla. El panel también se aparta durante la elección de aumentos. Si se detecta el modo pero falta el campeón, aparece **No se reconoció tu campeón**.
 
 El panel muestra hasta tres objetos pendientes para la etapa de compra, con su icono y nombre en español. La compra prioritaria lleva un borde fino gris azulado, un relleno oscuro y la etiqueta dorada **El mejor** en la misma fila. La app considera tu campeón, inventario, rivales y las sinergias de aumentos que puede confirmar. Si la API local omite tus aumentos, la app registra los clics detectados sobre una carta de una oferta que se cierra. Las botas tienen su propia sección y se retiran al comprarlas. En Arena también aparecen los prismáticos de la fuente. [Build de Zyra en ARAM Caos](https://op.gg/es-419/lol/modes/aram-mayhem/zyra/build) · [Build de Elise en Arena](https://op.gg/es-419/lol/modes/arena/elise/build)
 
-Con la tienda abierta en **ARAM Caos** o **Arena**, arrastra el encabezado **Build de…** para colocar el panel dentro de la ventana del juego. Las recomendaciones siguen actualizándose en esa posición mientras compras.
+Con la tienda abierta, arrastra el encabezado **Build de…** para colocar el panel dentro de la ventana del juego. Las recomendaciones siguen actualizándose en esa posición mientras compras.
 
 En **ARAM Caos**, **Objetos iniciales** se oculta al confirmar una pieza inicial recomendada o un objeto terminado. Si falta un núcleo de OP.GG, **Ruta local** propone compras con el perfil del campeón, su inventario y los datos rivales.
+
+Si compras una pieza para el objeto que el panel te recomendó en **ARAM Caos**, ese objeto sigue primero con la indicación **En construcción**, aunque los rivales cambien sus compras. Al completarlo o deshacer la inversión, el panel vuelve a evaluar la siguiente compra. Si abres la tienda a media compra sin una recomendación previa, la app reconoce el objeto de la ruta cuyas piezas representan más oro si cubren al menos un tercio de su precio.
+
+Para comprobarlo con Ambessa, parte de **Eclipse** y **Botas de Mercurio**. Si la siguiente recomendación es **Lanza de Shojin**, compra **Excavador de Túneles**. Al reabrir la tienda, Shojin debe seguir primero aunque aparezca **Fauces de Malmortius** por las compras de AP del rival.
 
 En **Arena**, antes de confirmar un rival, la ruta usa tu inventario, el perfil del campeón y el núcleo de OP.GG cuando está disponible. Después, puede adaptarse a las compras y al perfil de hasta tres rivales de rondas jugadas. [API local de Riot](https://developer.riotgames.com/docs/lol#live-client-data-api)
 
@@ -119,11 +123,19 @@ Para consultar la build manualmente, pulsa **Ctrl + Alt + B** o usa **Mostrar u 
 
 En **ARAM Caos**, pulsa **−** en la esquina superior izquierda de la build para ocultar las recomendaciones con la tienda abierta. Pulsa **+** junto al borde de la tienda para recuperarlas. El icono se oculta al cerrar la tienda. La app recuerda si la build está plegada cuando vuelves a abrirla durante la misma sesión.
 
-Con la build visible, pulsa **Tamaño…** encima del panel o usa **Ctrl + Shift + 9** con el **9 de la fila superior**. Mueve el deslizador de **75 % a 150 %** para ver el cambio en la build mientras usas la tienda. El ajuste se cierra al apartar el cursor y espera a que sueltes el deslizador si aún estás arrastrando. El tamaño se guarda automáticamente, se aplica en ARAM Caos y Arena y respeta el espacio disponible junto a la tienda. Desde la bandeja, **Tamaño de las builds…** abre la vista previa de escritorio, donde puedes usar **Restablecer 100 %**.
+Con la build visible, pulsa **Tamaño…** encima del panel o usa **Ctrl + Shift + 9** con el **9 de la fila superior**. Mueve el deslizador de **75 % a 150 %** para ver el cambio en la build mientras usas la tienda. El ajuste se cierra al apartar el cursor y espera a que sueltes el deslizador si aún estás arrastrando. El tamaño se guarda automáticamente y respeta el espacio disponible junto a la tienda. Desde la bandeja, **Tamaño de las builds…** abre la vista previa de escritorio, donde puedes usar **Restablecer 100 %**.
 
 La app guarda una copia de las recomendaciones por campeón, modo y parche en `%LOCALAPPDATA%\AumentosLoL\opgg-builds`. Cuando muestra datos del parche inmediatamente anterior de la misma temporada, el panel indica **Parche anterior** y su número. Los iconos se descargan de OP.GG y se reutilizan en memoria durante la sesión. Los nombres aparecen mientras se cargan las imágenes.
 
 Desde PowerShell, en la raíz del proyecto, puedes consultar la build publicada por OP.GG con `.\dist\win-x64\Iniciar.cmd --verificar-build Caos Kennen` o `.\dist\win-x64\Iniciar.cmd --verificar-build Arena Elise`.
+
+### Builds en la Grieta del Invocador
+
+Abre la tienda con **P**. El panel parte de la build de OP.GG para tu posición cuando el cliente la informa y muestra el rival de línea que puede identificar. Si faltan posiciones, usa la página general de tu campeón y ajusta la ruta con el inventario, las compras y el marcador de los rivales reconocidos. La copia de OP.GG se guarda por posición. La app calcula localmente los ajustes del enfrentamiento y sigue ofreciendo una ruta de respaldo si falla la consulta. [Vladimir en OP.GG](https://op.gg/es-419/lol/champions/vladimir/build/mid) · [API local de Riot](https://developer.riotgames.com/docs/lol#live-client-data-api)
+
+Con **Vladimir contra Tryndamere**, el panel puede recomendar **Punteras de Acero Revestidas** contra sus ataques básicos. Si Tryndamere toma ventaja, la ruta puede adelantar el **Guardabrazo del Buscador** y el **Reloj de Arena de Zhonya**, con **Descarga Tormentosa** y **Rabadon** todavía entre las compras de daño. **Lluvia de Espadas** puede adelantar ese ajuste si el marcador ya favorece a Tryndamere. La armadura ayuda contra sus golpes físicos y la estasis puede ganar tiempo durante su definitiva. La ruta conserva la compra ya iniciada cuando detecta sus componentes. [Runas del parche, Riot Games](https://ddragon.leagueoflegends.com/cdn/16.24.1/data/es_MX/runesReforged.json)
+
+Para verificar la fuente, ejecuta `.\dist\win-x64\Iniciar.cmd --verificar-build Grieta Vladimir mid`. Con una partida de la Grieta en primer plano, abre y cierra la tienda con **P** para comprobar que el panel sigue su visibilidad. El detalle del rival aparece cuando el cliente informa una posición coincidente.
 
 ## Selección de campeón
 

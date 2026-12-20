@@ -10,7 +10,7 @@ using System.Text.RegularExpressions;
 
 namespace Aumentos;
 
-public enum Mode { Caos, Arena }
+public enum Mode { Caos, Arena, Grieta }
 public enum Tier { S, A, B, C }
 public record Champion(string Key, string Name, string[] Roles, double? MagicResist = null, double? MagicResistPerLevel = null);
 public record Augment(string Mode, int Id, string Key, string Name, string? Description, string[]? Aliases,

@@ -86,8 +86,15 @@ internal sealed class OpGgBuilds
     private async Task Refresh(Entry entry, CancellationToken cancellation)
     {
         var game = entry.Game;
-        var path = Path.Combine(directory, $"{game.Mode}-{game.Champion.ToLowerInvariant()}.json");
+        string position = game.Position is { } value ? $"-{RiftPositions.SourceKey(value)}" : "";
+        var path = Path.Combine(directory, $"{game.Mode}-{game.Champion.ToLowerInvariant()}{position}.json");
         var data = entry.View.Data ?? ReadCache(path, game);
+        if (data is null && game.Mode == Mode.Grieta && previousPatch is not null)
+        {
+            var priorPath = Path.Combine(Path.GetDirectoryName(directory)!, previousPatch, Path.GetFileName(path));
+            if (ReadCache(priorPath, game, previousPatch) is { } prior && prior.SourcePatch == previousPatch)
+                data = prior with { ClientPatch = patch };
+        }
         if (data is not null)
         {
             var cachedUntil = data.FetchedAt + (data.IsPrevious ? RecheckAfter : FreshFor);
@@ -137,12 +144,12 @@ internal sealed class OpGgBuilds
         SetView(entry, data, data is null ? status : $"{Describe(data)} · Copia guardada", nextCheck);
     }
 
-    private OpGgBuildSnapshot? ReadCache(string path, GameContext game)
+    private OpGgBuildSnapshot? ReadCache(string path, GameContext game, string? cachedPatch = null)
     {
         try
         {
             var data = Ratings.Read<OpGgBuildSnapshot>(path);
-            if (data.Mode != game.Mode || data.ClientPatch != patch || data.SourcePatch is null ||
+            if (data.Mode != game.Mode || data.Position != game.Position || data.ClientPatch != (cachedPatch ?? patch) || data.SourcePatch is null ||
                 (data.SourcePatch != patch && data.SourcePatch != previousPatch) ||
                 !string.Equals(data.Champion, game.Champion, StringComparison.OrdinalIgnoreCase) ||
                 data.FetchedAt > DateTimeOffset.UtcNow || data.Groups is not { Length: <= 4 } ||
@@ -154,7 +161,8 @@ internal sealed class OpGgBuilds
             foreach (var group in data.Groups)
             {
                 if (group is null || !Enum.IsDefined(group.Section) || !sections.Add(group.Section) ||
-                    (game.Mode == Mode.Caos && group.Section == OpGgBuildSection.Prismatic) ||
+                    (game.Mode != Mode.Arena && group.Section == OpGgBuildSection.Prismatic) ||
+                    (game.Mode != Mode.Grieta && group.Section == OpGgBuildSection.Late) ||
                     group.Choices is not { Length: >= 1 and <= 2 } ||
                     group.Choices.Any(choice => choice is not { Length: >= 1 and <= 6 } ||
                         choice.Any(item => item is not { Id: > 0, Name.Length: >= 1 and <= 120 })))

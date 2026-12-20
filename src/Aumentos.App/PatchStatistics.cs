@@ -69,8 +69,13 @@ internal sealed class PatchStatistics(Catalog catalog, string settings, OpGgRati
             cancellation.ThrowIfCancellationRequested();
             if (PatchCatalog.MatchRunning())
                 break;
-            var cards = await opgg.ForCaptureAsync(game, cancellation).ConfigureAwait(false);
             var build = await builds.ForCaptureAsync(game, cancellation).ConfigureAwait(false);
+            if (game.Mode == Mode.Grieta)
+            {
+                status($"{game.Champion} · {build.Status}");
+                continue;
+            }
+            var cards = await opgg.ForCaptureAsync(game, cancellation).ConfigureAwait(false);
             if (game.Mode == Mode.Arena)
             {
                 var observed = await ggez.ForCaptureAsync(game, cancellation).ConfigureAwait(false);
@@ -118,8 +123,14 @@ internal sealed class PatchStatistics(Catalog catalog, string settings, OpGgRati
         var previous = LeaguePatch.Previous(catalog.Patch);
         return RecentFiles().OrderByDescending(file => file.LastWriteTimeUtc)
             .Select(file => Path.GetFileNameWithoutExtension(file.Name).Split('-'))
-            .Where(name => name.Length is 2 or 3 && Enum.TryParse<Mode>(name[0], out _) && champions.ContainsKey(name[1]))
-            .Select(name => new GameContext(Enum.Parse<Mode>(name[0]), champions[name[1]].Key)).Distinct().Take(6).ToArray();
+            .Where(name => name.Length is 2 or 3 && Enum.TryParse<Mode>(name[0], out var mode) &&
+                Enum.IsDefined(mode) && champions.ContainsKey(name[1]))
+            .Select(name =>
+            {
+                var mode = Enum.Parse<Mode>(name[0]);
+                var position = mode == Mode.Grieta && name.Length == 3 ? RiftPositions.Read(name[2]) : null;
+                return new GameContext(mode, champions[name[1]].Key, position);
+            }).Distinct().Take(6).ToArray();
 
         IEnumerable<FileInfo> RecentFiles()
         {

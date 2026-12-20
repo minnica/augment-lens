@@ -41,7 +41,8 @@ internal static class MayhemBuildTests
                  [new(6655, "Eco de Luden"), new(4646, "Descarga Tormentosa"), new(4645, "Lumbría")]])
         ]);
         var itemCatalog = MayhemItemCatalog.Load(ratings.Catalog.Patch, assets);
-        var source = new MayhemBuilds(ratings, itemCatalog);
+        var shop = ShopItemCatalog.Load(assets, patch);
+        var source = new MayhemBuilds(ratings, itemCatalog, shop);
         Check(!source.HasStartingPurchase(null, build) && !source.HasStartingPurchase(new([2003], []), build) &&
             source.HasStartingPurchase(new([1056], []), build) && source.HasStartingPurchase(new([1038], []), build) &&
             source.HasStartingPurchase(new([6655], []), null),
@@ -91,8 +92,7 @@ internal static class MayhemBuildTests
             source.EstimateEnemyDamage(updatedMix) is { PhysicalPercent: 60, MagicPercent: 40 } &&
             source.EstimateEnemyDamage(damageMix with { Opponents = [new("Ornn", []), new("Desconocido", [])] }) is null,
             "la proporción cambia con las compras rivales y queda pendiente sin perfiles de daño identificables");
-        var shop = ShopItemCatalog.Load(assets, ratings.Catalog.Patch);
-        Check(source.EstimateEnemyDamage(damageMix with { Opponents = [new("Jinx", [2512])] }, shop)
+        Check(source.EstimateEnemyDamage(damageMix with { Opponents = [new("Jinx", [2512])] })
             is { PhysicalPercent: 92, MagicPercent: 0, TruePercent: 8 },
             "ARAM Caos incorpora las fuentes de daño verdadero del inventario");
 
@@ -186,7 +186,56 @@ internal static class MayhemBuildTests
         CheckLeadingRival(source, build);
         CheckNautilusFullBuild(source, build);
         CheckLocalRoute(ratings, source, itemCatalog);
+        CheckPurchaseInProgress(source, shop, build);
         Console.WriteLine("Build situacional de ARAM Caos verificada con inventario, compras y marcador rival.");
+    }
+
+    private static void CheckPurchaseInProgress(MayhemBuilds source, ShopItemCatalog shop, OpGgBuildSnapshot template)
+    {
+        var game = new GameContext(Mode.Caos, "Ambessa");
+        OpGgBuildItem eclipse = new(6692, "Eclipse"), shojin = new(3161, "Lanza de Shojin"),
+            dance = new(6333, "Danza de la Muerte");
+        var build = template with { Champion = game.Champion, Groups =
+            [new(OpGgBuildSection.Core, [[eclipse, shojin, dance], [eclipse, new(3071, "Cuchilla Oscura"), dance]])] };
+        var initial = new MayhemMatch([6692, 3111], [new("Leblanc", []), new("Kassadin", [])]);
+        var first = source.Recommend(game, initial, build);
+        var shown = source.TrackPurchase(first, initial, null);
+        var enemyAp = initial with { Opponents = [new("Leblanc", [3089]), new("Kassadin", [6655])] };
+        Check(first?.NextPurchaseId == 3161 && source.Recommend(game, enemyAp, build, shown)?.NextPurchaseId == 3156,
+            "Ambessa puede pasar de Shojin a Fauces si los rivales compran AP antes de invertir en la lanza");
+
+        var excavator = enemyAp with { Items = [6692, 3111, 2021] };
+        var started = source.Recommend(game, excavator, build, shown);
+        Check(started?.NextPurchaseId == 3161 && started.Steps.First(step => !step.Owned).Detail == "En construcción" &&
+            started.Steps.Any(step => step.Item.Id == 3156 && step.Detail!.Contains("Kassadin")) &&
+            source.Recommend(game, excavator, build)?.NextPurchaseId == 3161,
+            "el Excavador mantiene Shojin delante de Fauces, incluso al abrir la tienda a media compra");
+        var panel = new BuildPanel(null);
+        panel.Render(new BuildDisplay(new Int32Rect(0, 0, 2560, 1440), 0, "Ambessa", Mode.Caos,
+            new(build, "Prueba"), Plan: started));
+        var row = (DockPanel)((StackPanel)panel.Child).Children.OfType<Border>().First().Child;
+        Check(row.Children.OfType<TextBlock>().Single().Text == "El mejor" &&
+            row.Children.OfType<StackPanel>().Single().Children.OfType<TextBlock>().Select(label => label.Text)
+                .SequenceEqual(["Lanza de Shojin", "En construcción"]),
+            "el panel destaca la compra en curso de Ambessa con el motivo visible");
+
+        var sword = enemyAp with { Items = [6692, 3111, 1036] };
+        var leftover = source.TrackPurchase(first, initial with { Items = sword.Items }, null);
+        Check(source.Recommend(game, sword, build, shown)?.NextPurchaseId == 3161 &&
+            source.Recommend(game, sword, build, leftover)?.NextPurchaseId == 3156,
+            "comprar una espada para el Excavador cuenta como progreso y una espada previa suelta deja adaptar la compra");
+        var tracked = source.TrackPurchase(started, excavator, shown);
+        Check(source.Recommend(game, enemyAp, build, tracked)?.NextPurchaseId == 3156 &&
+            source.Recommend(game, enemyAp with { Items = [6692, 3111, 3161] }, build, tracked)?.NextPurchaseId == 3156,
+            "deshacer la compra de la pieza o completar Shojin libera la siguiente recomendación");
+
+        var lastSlot = excavator with { Items = [6692, 3111, 6333, 3071, 6610, 2021] };
+        Check(source.Recommend(game, lastSlot, null, tracked) is { NextPurchaseId: 3161, Steps.Length: 6 } last &&
+            last.Steps.Count(step => step.Owned) == 5,
+            "la lanza conserva el último hueco aunque OP.GG deje de aportar la ruta");
+        Check(shop.ComponentGold(3161, [2021, 1036, 1028, 1028]) == 1550 && shop.ComponentGold(3156, [2021]) == 0 &&
+            shop.ComponentGold(3089, [1058, 1058, 1058]) == 2 * shop.Items[1058].Cost,
+            "la receta consume cada pieza una vez, respeta duplicados y conserva enteros los componentes ya combinados");
     }
 
     private static void CheckLocalRoute(Ratings ratings, MayhemBuilds source, Dictionary<int, MayhemItem> items)

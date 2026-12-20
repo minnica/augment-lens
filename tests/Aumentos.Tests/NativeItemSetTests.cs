@@ -24,7 +24,7 @@ internal static class NativeItemSetTests
         Check(variants.Select(v => v.Style).SequenceEqual(["tank", "ap"]) && variants[0].Boots.SequenceEqual([3111]) &&
             variants[1].Later.SequenceEqual([3003, 3157]), "rutas distintas con muestra, botas propias y evoluciones comprables");
 
-        foreach (var mode in Enum.GetValues<Mode>())
+        foreach (var mode in new[] { Mode.Caos, Mode.Arena })
         {
             var bundled = NativeItemSets.Load(Path.Combine(assets, ShopItemSetCatalog.FileName(mode)), catalog, mode);
             Check(bundled is not null, $"catálogo de conjuntos de {mode} incluido y válido");

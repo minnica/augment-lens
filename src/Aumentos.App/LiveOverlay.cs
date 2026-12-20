@@ -74,9 +74,10 @@ internal sealed class LiveOverlay
         var voteReader = new ArenaVoteReader(detector);
         var shopDetector = new ShopDetection();
         var mayhemItems = MayhemItemCatalog.Load(ratings.Catalog.Patch, assets);
-        var mayhemBuilds = new MayhemBuilds(ratings, mayhemItems);
+        var mayhemBuilds = new MayhemBuilds(ratings, mayhemItems, shopItems);
         var mayhemAdvice = new MayhemAugmentAdvice(ratings, mayhemItems);
         var arenaBuilds = new ArenaBuilds(ratings);
+        var riftBuilds = new RiftBuilds(ratings, assets, shopItems);
         var heldAugments = new HeldAugments(ratings.Catalog);
         WindowCapture? capture = null;
         Mode? activeMode = null;
@@ -86,6 +87,9 @@ internal sealed class LiveOverlay
         long lastMatchRead = 0;
         (LiveMatch? Match, OpGgBuildSnapshot? Source, string[]? Augments) planInput = default;
         MayhemBuildPlan? plan = null;
+        MayhemPurchase? mayhemPurchase = null;
+        MayhemPurchase? riftPurchase = null;
+        RiftBuildAdvice? riftAdvice = null;
         EnemyDamageMix? enemyDamage = null;
         EnemyDamageMix? lobbyDamage = null;
         bool hideStartingItems = false;
@@ -116,9 +120,7 @@ internal sealed class LiveOverlay
                         StopCapture();
                         knownShop = null;
                         buildVisibility.ObserveShop(open: false);
-                        history.ResetMatch();
-                        arenaBuilds.ResetSwap();
-                        heldAugments.Reset();
+                        ResetMatch();
                         activeMode = null;
                         game = null;
                         match = null;
@@ -155,14 +157,10 @@ internal sealed class LiveOverlay
                             if (sameWindow && (current is not null || state?.Mode != activeMode || now - lastMatchRead >= 2500))
                             {
                                 bool newMatch = current is not null && confirmedMatch is not null && current.IsNewSession(confirmedMatch);
-                                if (game != current?.Game || state?.Mode != activeMode || newMatch)
+                                if (game?.Champion != current?.Game.Champion || state?.Mode != activeMode || newMatch)
                                     StopCapture();
                                 if (newMatch)
-                                {
-                                    history.ResetMatch();
-                                    arenaBuilds.ResetSwap();
-                                    heldAugments.Reset();
-                                }
+                                    ResetMatch();
                                 if (current is not null)
                                 {
                                     arenaBuilds.ObserveInventory(current.Game, current.Arena);
@@ -200,7 +198,7 @@ internal sealed class LiveOverlay
                     }
                     result = activeMode is { } mode
                         ? ReadOverlay(window, mode, champion is null ? null : game, champion, match)
-                        : new OverlayUpdate("Esperando ARAM Caos o Arena…");
+                        : new OverlayUpdate("Esperando ARAM Caos, Arena o la Grieta del Invocador…");
                     if (result is not null)
                     {
                         offerVisible = result.Labels is not null || result.ArenaVote is not null;
@@ -224,26 +222,47 @@ internal sealed class LiveOverlay
                                 if (planInput != (match, suggestion.Data, augments))
                                 {
                                     planInput = (match, suggestion.Data, augments);
-                                    var updated = currentGame.Mode == Mode.Arena
-                                        ? arenaBuilds.Recommend(currentGame, match?.Arena, suggestion.Data)
-                                        : mayhemBuilds.Recommend(currentGame, match?.Mayhem, suggestion.Data);
-                                    updated = itemAffinity.Prioritize(currentGame.Mode, augments, updated);
-                                    if (currentGame.Mode == Mode.Arena)
+                                    MayhemBuildPlan? updated;
+                                    if (currentGame.Mode == Mode.Grieta)
+                                    {
+                                        var advice = riftBuilds.Recommend(currentGame, match?.Rift, suggestion.Data, riftPurchase);
+                                        updated = advice.Plan;
+                                        if (match?.Rift is { } rift)
+                                            riftPurchase = riftBuilds.TrackPurchase(updated, rift, riftPurchase);
+                                        if (SamePlan(plan, updated))
+                                            advice = advice with { Plan = plan };
+                                        if (riftAdvice is null || riftAdvice with { Starters = advice.Starters } != advice ||
+                                            !riftAdvice.Starters.SequenceEqual(advice.Starters))
+                                            riftAdvice = advice;
+                                        enemyDamage = riftBuilds.EstimateEnemyDamage(match?.Rift);
+                                    }
+                                    else if (currentGame.Mode == Mode.Arena)
+                                    {
+                                        updated = itemAffinity.Prioritize(currentGame.Mode, augments,
+                                            arenaBuilds.Recommend(currentGame, match?.Arena, suggestion.Data));
                                         arenaBuilds.RememberSuggestedSwap(currentGame, updated);
-                                    if (updated is null || plan is null || updated.Swap != plan.Swap ||
-                                        updated.IsLocalRoute != plan.IsLocalRoute ||
-                                        !updated.Steps.SequenceEqual(plan.Steps))
+                                        enemyDamage = arenaBuilds.EstimateEnemyDamage(match?.Arena, shopItems);
+                                        lobbyDamage = arenaBuilds.EstimateLobbyDamage(match?.Arena, shopItems);
+                                    }
+                                    else
+                                    {
+                                        updated = plan;
+                                        if (match?.Mayhem is { } mayhem)
+                                        {
+                                            updated = itemAffinity.Prioritize(currentGame.Mode, augments,
+                                                mayhemBuilds.Recommend(currentGame, mayhem, suggestion.Data, mayhemPurchase));
+                                            mayhemPurchase = mayhemBuilds.TrackPurchase(updated, mayhem, mayhemPurchase);
+                                        }
+                                        enemyDamage = mayhemBuilds.EstimateEnemyDamage(match?.Mayhem);
+                                        hideStartingItems = mayhemBuilds.HasStartingPurchase(match?.Mayhem, suggestion.Data);
+                                    }
+                                    if (!SamePlan(plan, updated))
                                         plan = updated;
-                                    enemyDamage = currentGame.Mode == Mode.Arena
-                                        ? arenaBuilds.EstimateEnemyDamage(match?.Arena, shopItems)
-                                        : mayhemBuilds.EstimateEnemyDamage(match?.Mayhem, shopItems);
-                                    lobbyDamage = arenaBuilds.EstimateLobbyDamage(match?.Arena, shopItems);
-                                    hideStartingItems = mayhemBuilds.HasStartingPurchase(match?.Mayhem, suggestion.Data);
                                 }
                                 build = new BuildDisplay(window.Bounds, window.Handle, champion,
                                     currentGame.Mode, suggestion, shop, plan, ClientPatch: ratings.Catalog.Patch,
                                     ArenaRivalsDetected: match?.Arena?.Opponents.Length > 0, EnemyDamage: enemyDamage,
-                                    HideStartingItems: hideStartingItems, LobbyDamage: lobbyDamage);
+                                    HideStartingItems: hideStartingItems, LobbyDamage: lobbyDamage, Rift: riftAdvice);
                             }
                         }
                         else if (showShopBuild)
@@ -277,6 +296,25 @@ internal sealed class LiveOverlay
             }
         }
 
+        void ResetMatch()
+        {
+            history.ResetMatch();
+            arenaBuilds.ResetSwap();
+            heldAugments.Reset();
+            planInput = default;
+            plan = null;
+            mayhemPurchase = null;
+            riftPurchase = null;
+            riftAdvice = null;
+            enemyDamage = null;
+            lobbyDamage = null;
+            hideStartingItems = false;
+        }
+
+        static bool SamePlan(MayhemBuildPlan? first, MayhemBuildPlan? second) =>
+            first == second || first is not null && second is not null && first.Swap == second.Swap &&
+                first.IsLocalRoute == second.IsLocalRoute && first.Steps.SequenceEqual(second.Steps);
+
         void StopCapture()
         {
             capture?.Dispose();
@@ -305,7 +343,7 @@ internal sealed class LiveOverlay
                 capture.Width != window.Frame.Width || capture.Height != window.Frame.Height))
                 StopCapture();
 
-            var label = mode == Mode.Caos ? "ARAM Caos" : "Arena";
+            var label = mode switch { Mode.Caos => "ARAM Caos", Mode.Arena => "Arena", _ => "Grieta del Invocador" };
             try
             {
                 capture ??= new WindowCapture(window.Handle);
@@ -345,6 +383,10 @@ internal sealed class LiveOverlay
                 nextCardScan = lastFrame + CardScanInterval;
                 if (current is null || name is null)
                     return new OverlayUpdate($"{label} · No se reconoció tu campeón.");
+                if (mode == Mode.Grieta)
+                    return new OverlayUpdate($"{label} · {name}" +
+                        (current.Position is { } position ? $" · {RiftPositions.Label(position)}" : "") +
+                        (shop.HasValue ? " · Tienda abierta" : ""));
 
                 if (mode == Mode.Arena && !shop.HasValue && currentMatch is not null && voteReader.Read(frame) is { } offer)
                 {

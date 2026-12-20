@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 
 namespace Aumentos;
 
-internal record GameContext(Mode Mode, string Champion);
+internal record GameContext(Mode Mode, string Champion, RiftPosition? Position = null);
 internal readonly record struct MayhemMagicPenetration(double Flat, double Remaining);
 internal sealed record MayhemCombatStats(double? CritChance, double? LifeSteal, double? AttackRange);
 internal sealed record MayhemScore(int Kills, int Deaths, int Assists)
@@ -28,10 +28,11 @@ internal sealed record ArenaMatch(int[] Items, ArenaParticipant[] Opponents, boo
     ArenaParticipant[]? LobbyOpponents = null, ArenaParticipant[]? Allies = null, ArenaParticipant[]? Participants = null);
 internal sealed record LiveMatchState(Mode Mode, LiveMatch? Match = null);
 internal sealed record LiveMatch(GameContext Game, MayhemMatch? Mayhem = null, ArenaMatch? Arena = null,
-    double? GameTime = null, string[]? OwnedAugments = null)
+    double? GameTime = null, string[]? OwnedAugments = null, RiftMatch? Rift = null)
 {
     internal bool IsNewSession(LiveMatch previous) =>
-        Game != previous.Game || (GameTime is { } time && previous.GameTime is { } earlier && time + 5 < earlier);
+        (Game.Mode, Game.Champion) != (previous.Game.Mode, previous.Game.Champion) ||
+        (GameTime is { } time && previous.GameTime is { } earlier && time + 5 < earlier);
 }
 
 internal sealed class LiveGame : IDisposable
@@ -80,7 +81,9 @@ internal sealed class LiveGame : IDisposable
     internal static async Task<LiveMatchState?> ReadMatch(HttpClient client, CancellationToken cancellation)
     {
         using var game = await ReadJson("gamestats").ConfigureAwait(false);
-        var mode = ParseMode(Identity(game.RootElement, "gameMode"));
+        int? map = game.RootElement.TryGetProperty("mapNumber", out var mapNumber) &&
+            mapNumber.ValueKind == JsonValueKind.Number && mapNumber.TryGetInt32(out int id) ? id : null;
+        var mode = ParseMode(Identity(game.RootElement, "gameMode"), map);
         if (mode is null)
             return null;
         var gameTime = ReadGameTime(game.RootElement);
@@ -113,13 +116,15 @@ internal sealed class LiveGame : IDisposable
 
         async Task<(string? Name, MayhemMagicPenetration? Penetration, MayhemCombatStats? CombatStats, string[]? Augments)> ReadActivePlayer()
         {
-            if (mode == Mode.Caos)
+            if (mode is Mode.Caos or Mode.Grieta)
             {
                 try
                 {
                     using var player = await ReadJson("activeplayer").ConfigureAwait(false);
                     if (ArenaIdentity(player.RootElement) is { Length: > 0 } identity)
                     {
+                        if (mode == Mode.Grieta)
+                            return (identity, null, null, null);
                         var augments = ReadOwnedAugments(player.RootElement);
                         if (!player.RootElement.TryGetProperty("championStats", out var stats) ||
                             stats.ValueKind != JsonValueKind.Object)
@@ -149,10 +154,11 @@ internal sealed class LiveGame : IDisposable
         }
     }
 
-    internal static Mode? ParseMode(string? mode) => mode switch
+    internal static Mode? ParseMode(string? mode, int? map = null) => mode switch
     {
         "KIWI" => Mode.Caos,
         "CHERRY" => Mode.Arena,
+        "CLASSIC" or "PRACTICETOOL" when map == 11 => Mode.Grieta,
         _ => null
     };
 
@@ -169,6 +175,8 @@ internal sealed class LiveGame : IDisposable
             var items = ReadItems(roster[current]);
             return new(new(mode, champion), Arena: new(items ?? [], [], items is not null), OwnedAugments: ReadOwnedAugments(roster[current]));
         }
+        if (mode == Mode.Grieta)
+            return ParseRiftMatch(roster, active);
 
         foreach (var player in roster)
         {
@@ -191,6 +199,56 @@ internal sealed class LiveGame : IDisposable
                 OwnedAugments: ReadOwnedAugments(player));
         }
         return null;
+    }
+
+    private static LiveMatch? ParseRiftMatch(JsonElement[] roster, string active)
+    {
+        if (!ArenaAliases(roster).TryGetValue(active, out int current) ||
+            ChampionKey(roster[current]) is not { } champion)
+            return null;
+
+        var player = roster[current];
+        var owned = ReadItems(player);
+        var game = new GameContext(Mode.Grieta, champion, Position(player, owned ?? []));
+        var team = Identity(player, "team");
+        if (owned is null || team is not ("ORDER" or "CHAOS"))
+            return new(game);
+
+        var enemy = team == "ORDER" ? "CHAOS" : "ORDER";
+        var opponents = roster.Where(rival => Identity(rival, "team") == enemy).Select(rival =>
+        {
+            var items = ReadItems(rival) ?? [];
+            return ChampionKey(rival) is { } key
+                ? new RiftRival(key, items, Position(rival, items), ReadMayhemScore(rival), Keystone(rival), ReadLevel(rival, 20))
+                : null;
+        }).OfType<RiftRival>().ToArray();
+        var allyItems = roster.Where(ally => !ally.Equals(player) && Identity(ally, "team") == team)
+            .SelectMany(ally => ReadItems(ally) ?? []).ToArray();
+        bool extraBootSlot = game.Position == RiftPosition.Bottom && ItemEntries(player).Any(item =>
+            OpGgBuildPage.IsBoot(ItemId(item) ?? 0) && item.TryGetProperty("slot", out var slot) &&
+            slot.ValueKind == JsonValueKind.Number && slot.TryGetInt32(out int index) && index >= 6);
+        return new(game, Rift: new(owned, opponents, ReadMayhemScore(player), allyItems, ReadLevel(player, 20), extraBootSlot));
+
+        static RiftPosition? Position(JsonElement entry, int[] items)
+        {
+            var position = RiftPositions.Read(Identity(entry, "position"));
+            if (position.HasValue)
+                return position;
+            if (items.Any(RiftItems.IsJungleStarter) || HasSmite(entry))
+                return RiftPosition.Jungle;
+            return items.Any(RiftItems.IsSupportItem) ? RiftPosition.Support : null;
+        }
+
+        static bool HasSmite(JsonElement entry) =>
+            entry.TryGetProperty("summonerSpells", out var spells) && spells.ValueKind == JsonValueKind.Object &&
+            spells.EnumerateObject().Any(spell =>
+                Identity(spell.Value, "rawDisplayName")?.Contains("SummonerSmite", StringComparison.OrdinalIgnoreCase) == true);
+
+        static int? Keystone(JsonElement entry) =>
+            entry.TryGetProperty("runes", out var runes) && runes.ValueKind == JsonValueKind.Object &&
+            runes.TryGetProperty("keystone", out var rune) && rune.ValueKind == JsonValueKind.Object &&
+            rune.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetInt32(out int value)
+                ? value : null;
     }
 
     internal static LiveMatch? ParseArenaMatch(JsonElement snapshot)
@@ -338,8 +396,8 @@ internal sealed class LiveGame : IDisposable
         elapsed.ValueKind == JsonValueKind.Number && elapsed.TryGetDouble(out var seconds) &&
         double.IsFinite(seconds) && seconds >= 0 ? seconds : null;
 
-    private static int? ReadLevel(JsonElement player) => player.TryGetProperty("level", out var value) &&
-        value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int level) && level is >= 1 and <= 18 ? level : null;
+    private static int? ReadLevel(JsonElement player, int maximum = 18) => player.TryGetProperty("level", out var value) &&
+        value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int level) && level >= 1 && level <= maximum ? level : null;
 
     private static MayhemScore? ReadMayhemScore(JsonElement player)
     {
@@ -381,14 +439,15 @@ internal sealed class LiveGame : IDisposable
     {
         if (!player.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
             return null;
-        var ids = new List<int>();
-        foreach (var item in items.EnumerateArray())
-            if (item.ValueKind == JsonValueKind.Object &&
-                item.TryGetProperty("itemID", out var id) && id.ValueKind == JsonValueKind.Number &&
-                id.TryGetInt32(out var number) && number > 0)
-                ids.Add(number);
-        return ids.ToArray();
+        return items.EnumerateArray().Select(ItemId).OfType<int>().ToArray();
     }
+
+    private static IEnumerable<JsonElement> ItemEntries(JsonElement player) =>
+        player.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array ? items.EnumerateArray() : [];
+
+    private static int? ItemId(JsonElement item) => item.ValueKind == JsonValueKind.Object &&
+        item.TryGetProperty("itemID", out var id) && id.ValueKind == JsonValueKind.Number &&
+        id.TryGetInt32(out int number) && number > 0 ? number : null;
 
     private static string? Identity(JsonElement player, string field) =>
         player.ValueKind == JsonValueKind.Object && player.TryGetProperty(field, out var value) &&

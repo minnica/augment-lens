@@ -26,17 +26,19 @@ internal sealed class PatchCatalog(string bundled, string settings, string tools
         }
         catch (Exception error) when (IsDataError(error)) { }
         var saved = Path.Combine(root, installed!);
-        return IsReady(saved, installed!) ? saved : bundled;
+        return IsReady(saved, installed!, requireItemData: false) ? saved : bundled;
     }
 
     internal async Task Watch(string active, Action<string> status, Action activate, CancellationToken cancellation)
     {
+        var activeFolder = Select(active);
+        bool needsItemData = activeFolder != bundled && !HasItemData(activeFolder, active);
         string? pending = null;
         var retryAt = DateTimeOffset.MinValue;
         while (!cancellation.IsCancellationRequested)
         {
             var installed = LeaguePatch.Installed();
-            if (ValidPatch(installed) && installed != active && !MatchRunning() &&
+            if (ValidPatch(installed) && (installed != active || needsItemData) && !MatchRunning() &&
                 (installed != pending || DateTimeOffset.UtcNow >= retryAt))
             {
                 pending = installed;
@@ -74,12 +76,25 @@ internal sealed class PatchCatalog(string bundled, string settings, string tools
         Directory.CreateDirectory(staging);
         try
         {
-            foreach (var file in new[] { "layouts.json", "ratings.json", "riotgames.pem" })
-                File.Copy(Path.Combine(bundled, file), Path.Combine(staging, file));
+            bool updateItemsOnly = IsReady(destination, patch, requireItemData: false);
             var ocr = Directory.CreateDirectory(Path.Combine(staging, "tessdata"));
-            foreach (var file in Directory.EnumerateFiles(Path.Combine(bundled, "tessdata")))
+            foreach (var file in Directory.EnumerateFiles(Path.Combine(updateItemsOnly ? destination : bundled, "tessdata")))
                 File.Copy(file, Path.Combine(ocr.FullName, Path.GetFileName(file)));
 
+            if (updateItemsOnly)
+            {
+                await RunTool("Get-Assets.ps1", ["-Patch", patch, "-Assets", staging, "-OnlyItems"], cancellation).ConfigureAwait(false);
+                if (!HasItemData(staging, patch))
+                    throw new InvalidDataException("El catálogo de objetos descargado no pasó la validación.");
+                cancellation.ThrowIfCancellationRequested();
+                // Publish the Rift catalog last so it only becomes available after its recipes.
+                foreach (var file in new[] { "shop-items.json", "rift-items.json" })
+                    File.Move(Path.Combine(staging, file), Path.Combine(destination, file), overwrite: true);
+                return;
+            }
+
+            foreach (var file in new[] { "layouts.json", "ratings.json", "riotgames.pem" })
+                File.Copy(Path.Combine(bundled, file), Path.Combine(staging, file));
             await RunTool("Get-Assets.ps1", ["-Patch", patch, "-Assets", staging], cancellation).ConfigureAwait(false);
             await TrySupplement("Get-ArenaWikiMechanics.ps1", "LoL Wiki", staging, status, cancellation).ConfigureAwait(false);
             if (LeaguePatch.Previous(patch) is not null)
@@ -107,7 +122,11 @@ internal sealed class PatchCatalog(string bundled, string settings, string tools
         return games.Length != 0;
     }
 
-    private static bool IsReady(string folder, string patch)
+    private static bool HasItemData(string folder, string patch) =>
+        RiftItems.Load(folder, patch).Count > 0 &&
+        ShopItemCatalog.Load(folder, patch).Items.Values.Any(item => item.Components is { Length: > 0 });
+
+    private static bool IsReady(string folder, string patch, bool requireItemData = true)
     {
         try
         {
@@ -118,7 +137,8 @@ internal sealed class PatchCatalog(string bundled, string settings, string tools
                 catalog.Augments.Any(card => card.Mode == nameof(Mode.Arena)) &&
                 catalog.Augments.Any(card => card.Mode == nameof(Mode.Caos)) &&
                 Ratings.Read<MayhemItemCatalog>(Path.Combine(folder, "mayhem-items.json")) is { Items.Count: > 0 } items &&
-                items.Patch == patch && File.Exists(Path.Combine(folder, "tessdata", "spa.traineddata")) &&
+                items.Patch == patch && (!requireItemData || HasItemData(folder, patch)) &&
+                File.Exists(Path.Combine(folder, "tessdata", "spa.traineddata")) &&
                 File.Exists(Path.Combine(folder, "layouts.json")) && File.Exists(Path.Combine(folder, "riotgames.pem"));
         }
         catch (Exception error) when (IsDataError(error)) { return false; }
